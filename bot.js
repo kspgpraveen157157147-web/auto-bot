@@ -915,10 +915,7 @@ async function fetchList() {
     try {
         const response = await axios.get(DRAW_URL + "?_=" + Date.now(), {
             headers: {
-                "Accept": "application/json",
-                "Origin": SITE_URL,
-                "Referer": SITE_URL,
-                "User-Agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/139.0.0.0 Safari/537.36"
+                "Accept": "application/json"
             },
             timeout: 10000,
             validateStatus: status => status >= 200 && status < 300
