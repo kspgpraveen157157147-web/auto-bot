@@ -651,8 +651,7 @@ const BET_URL     = "https://api.ar-lottery01.com/api/Lottery/WinGoBet";
 const BALANCE_URL = "https://api.ar-lottery01.com/api/Lottery/GetBalance?";
 const LOGIN_URL   = "https://api.tashanrfv.com/api/webapi/Login";
 const CAPTCHA_URL = "https://13llottery.com/api/Home/Captcha";
-const API_URL     = "https://draw.ar-lottery01.com/WinGo/WinGo_30S/GetHistoryIssuePage.json";
-const DRAW_URL    = "https://draw.ar-lottery01.com/WinGo/WinGo_30S/GetHistoryIssuePage.json";
+const DRAW_URL    = "https://api.randorona.workers.dev/";
 const SITE_URL    = "https://www.ts777.co";
 const LOGIN_PAGE_URL = "https://www.ts777.co/login";
 const CHROME_ARGS = [
@@ -921,9 +920,15 @@ async function fetchList() {
             validateStatus: status => status >= 200 && status < 300
         });
         const json = response.data;
+        if (json?.STATUS && String(json.STATUS).toUpperCase() !== "SUCCESS") {
+            console.error("[FETCH LIST ERROR] Alternative history API returned status:", json.STATUS);
+            return null;
+        }
         const rawList = Array.isArray(json) ? json :
             Array.isArray(json?.data) ? json.data :
             Array.isArray(json?.data?.list) ? json.data.list :
+            Array.isArray(json?.DATA) ? json.DATA :
+            Array.isArray(json?.DATA?.list) ? json.DATA.list :
             Array.isArray(json?.results) ? json.results :
             Array.isArray(json?.records) ? json.records :
             Array.isArray(json?.result?.list) ? json.result.list : [];
