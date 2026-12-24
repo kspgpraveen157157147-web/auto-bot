@@ -903,15 +903,19 @@ const MAX_LEVEL_HISTORY = 10;
 function sleep(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));
 }
+const DRAW_HISTORY_FORBIDDEN_BACKOFF_MS = 60_000;
+let drawHistoryForbiddenUntil = 0;
+
+function drawHistoryRetryDelay() {
+    return Math.max(15_000, drawHistoryForbiddenUntil - Date.now());
+}
 
 async function fetchList() {
+    if (Date.now() < drawHistoryForbiddenUntil) return null;
     try {
         const response = await axios.get(DRAW_URL + "?_=" + Date.now(), {
             headers: {
-                "Accept": "application/json",
-                "Origin": SITE_URL,
-                "Referer": SITE_URL,
-                "User-Agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/139.0.0.0 Safari/537.36"
+                "Accept": "application/json"
             },
             timeout: 10000,
             validateStatus: status => status >= 200 && status < 300
@@ -929,7 +933,7 @@ async function fetchList() {
             return null;
         }
 
-        return rawList.map((item, index) => {
+        const normalized = rawList.map((item, index) => {
             if (typeof item === "string" || typeof item === "number") {
                 return { number: String(item).replace(/\D/g, "").slice(-1), issueNumber: String(index) };
             }
@@ -953,51 +957,18 @@ async function fetchList() {
             }
             return 0;
         });
+        if (!normalized.length) {
+            console.error("[FETCH LIST ERROR] No valid draw records in the upstream response");
+            return null;
+        }
+        return normalized;
     } catch (error) {
-        console.error("[FETCH LIST ERROR]", error.message);
-    }
-
-    try {
-        const fallbackResponse = await axios.get("https://gorgeous-maamoul-72bc10.netlify.app/", {
-            timeout: 15000,
-            headers: {
-                "Accept": "text/html,application/xhtml+xml",
-                "User-Agent": "Mozilla/5.0"
-            }
-        });
-
-        const html = String(fallbackResponse?.data || "");
-        const issueMatch = html.match(/Issue\s+(\d+)\s+·\s+Active prediction/i) || html.match(/Issue\s+(\d+)/i);
-        const lastResultMatch = html.match(/CURRENT LAST RESULT\s+(\d+)\s*\(([A-Z]+)\)/i);
-        const historyMatches = [...html.matchAll(/R\d+\s*[^\d]*(\d+)(?:\s*(?:SMALL|BIG))?/gi)];
-
-        const fallbackList = [];
-        if (issueMatch && lastResultMatch) {
-            fallbackList.push({
-                issueNumber: issueMatch[1],
-                number: lastResultMatch[1]
-            });
+        if (Number(error?.response?.status) === 403) {
+            drawHistoryForbiddenUntil = Date.now() + DRAW_HISTORY_FORBIDDEN_BACKOFF_MS;
+            console.error("[FETCH LIST BLOCKED] Upstream returned HTTP 403; refusing cached fallback data and retrying after 60 seconds");
+        } else {
+            console.error("[FETCH LIST ERROR]", error.message);
         }
-
-        const history = historyMatches
-            .map(match => match[1])
-            .filter((value, index, arr) => value && arr.indexOf(value) === index)
-            .slice(0, 10)
-            .map((value, index) => ({
-                issueNumber: String(Date.now() + index),
-                number: value
-            }));
-
-        if (fallbackList.length) {
-            const merged = [...history, ...fallbackList].filter(item => /^[0-9]$/.test(String(item.number).replace(/\D/g, ""))).slice(0, 8);
-            if (merged.length) return merged.sort((a, b) => String(b.issueNumber).localeCompare(String(a.issueNumber)));
-        }
-
-        if (history.length) return history.slice(0, 8);
-        console.error("[FETCH LIST ERROR] Public prediction page fallback did not contain a valid latest result");
-        return null;
-    } catch (fallbackError) {
-        console.error("[FETCH LIST ERROR] Fallback source also failed:", fallbackError.message);
         return null;
     }
 }
@@ -2195,7 +2166,7 @@ async function runPredict(userId, chatId) {
     const list = await fetchList();
     if (!Array.isArray(list) || list.length === 0) {
         console.warn("[PREDICTION] Draw history unavailable; retrying without emitting a false prediction");
-        scheduleRun(userId, chatId, 15000);
+        scheduleRun(userId, chatId, drawHistoryRetryDelay());
         runInFlight.delete(runKey);
         return;
     }
@@ -2350,7 +2321,7 @@ async function checkResult(userId, chatId, target, predicted, predType, placedBe
         const list = await fetchList();
         if (!list) {
             releaseResultCheck();
-            scheduleRun(userId, chatId, 10000);
+            scheduleRun(userId, chatId, drawHistoryRetryDelay());
             return;
         }
         if (!/^\d+$/.test(String(list[0]?.issueNumber || ""))) {
@@ -3224,6 +3195,13 @@ if(text==="🔢 Set Watch Losses"){
 
             // Load previous B/S history from API
             const prevList = await fetchList();
+            if (!Array.isArray(prevList) || prevList.length === 0) {
+                running[id] = false;
+                clearUserTimers(id);
+                return send(msg.chat.id,
+                    "❌ Draw history is unavailable. No prediction or bet was started. Check the upstream API access and try again when fresh draw data is available."
+                );
+            }
             initState(id);
 
             if (prevList && prevList.length >= 4) {
